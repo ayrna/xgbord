@@ -149,6 +149,7 @@ class XGBORD(BaseEstimator):
         return self
 
     def fit(self, X, y):
+        y = np.asarray(y)
         self._setup(y)
 
         custom_obj = make_custom_obj(
@@ -175,10 +176,10 @@ class XGBORD(BaseEstimator):
             self.optimize_thresholds(X, y)
         elif self.thresholds_method == "inp_med":
             print("Computing thresholds using median projections...")
-            if isinstance(X, (np.ndarray, list)):
-                X_df = pd.DataFrame(X)
-            X_df["y"] = y.astype(int)
-            median_patterns_per_class = X_df.groupby("y").median().reset_index(drop=True)
+            X_df = pd.DataFrame(X).reset_index(drop=True)
+            median_patterns_per_class = X_df.groupby(y.astype(int)).median().reset_index(
+                drop=True
+            )
             median_projections_per_class = self.booster.predict(
                 xgb.DMatrix(median_patterns_per_class)
             )
@@ -187,10 +188,10 @@ class XGBORD(BaseEstimator):
             ) / 2.0
         elif self.thresholds_method == "inp_mean":
             print("Computing thresholds using mean projections...")
-            if isinstance(X, (np.ndarray, list)):
-                X_df = pd.DataFrame(X)
-            X_df["y"] = y.astype(int)
-            mean_patterns_per_class = X_df.groupby("y").mean().reset_index(drop=True)
+            X_df = pd.DataFrame(X).reset_index(drop=True)
+            mean_patterns_per_class = X_df.groupby(y.astype(int)).mean().reset_index(
+                drop=True
+            )
             mean_projections_per_class = self.booster.predict(
                 xgb.DMatrix(mean_patterns_per_class)
             )
