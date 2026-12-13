@@ -1,6 +1,7 @@
 import pandas as pd
 import xgboost as xgb
 import numpy as np
+from scipy.special import expit
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
 from sklearn.model_selection import StratifiedShuffleSplit
@@ -89,26 +90,16 @@ class XGBORD(BaseEstimator):
             y_int = y.astype(int)
             n_thresholds = self._n_classes - 1
 
+            # below[i, q]: f(x_i) should be > theta_q, i.e. sigma(f - theta) -> 1.
+            # Otherwise f(x_i) <= theta_q, i.e. sigma(theta - f) -> 1.
+            below = np.arange(n_thresholds)[None, :] < y_int[:, None]
+
             def objective_and_grad(thresholds):
-                loss = 0.0
-                grad = np.zeros(n_thresholds)
-
-                for i, y_i in enumerate(y_int):
-                    f_i = projections[i]
-                    for q in range(n_thresholds):
-                        if q < y_i:
-                            # Should be f(x) > theta_q, i.e. sigma(f - theta) -> 1
-                            z = f_i - thresholds[q]
-                            sig = 1.0 / (1.0 + np.exp(-z))
-                            loss -= np.log(sig + 1e-15)
-                            grad[q] += sig - 1  # = -1/(1+exp(z)) = -(1 - sig)
-                        else:
-                            # Should be f(x) <= theta_q, i.e. sigma(theta - f) -> 1
-                            z = thresholds[q] - f_i
-                            sig = 1.0 / (1.0 + np.exp(-z))
-                            loss -= np.log(sig + 1e-15)
-                            grad[q] -= sig - 1  # = +1/(1+exp(z)) = (1 - sig)
-
+                diff = projections[:, None] - thresholds[None, :]
+                z = np.where(below, diff, -diff)
+                sig = 1.0 / (1.0 + np.exp(-z))
+                loss = -np.log(sig + 1e-15).sum()
+                grad = np.where(below, sig - 1, 1 - sig).sum(axis=0)
                 return loss, grad
 
             result = minimize(
@@ -274,25 +265,19 @@ class XGBORD(BaseEstimator):
 
 
 def make_custom_obj(Q, thresholds, class_weights):
+    thresholds = np.asarray(thresholds)
+    class_weights = np.asarray(class_weights)
+    q_index = np.arange(Q - 1)[None, :]
+
     def logat_obj(preds, dtrain):
         y = dtrain.get_label().astype(int)
-
-        grad = np.zeros(len(y))
-        hess = np.zeros(len(y))
-        for i, y_i in enumerate(y):
-            for q in range(y_i):
-                grad[i] -= 1.0 / (1 + np.exp(preds[i] - thresholds[q]))
-                hess[i] += np.exp(preds[i] - thresholds[q]) / (
-                    (1 + np.exp(preds[i] - thresholds[q])) ** 2
-                )
-            for q in range(y_i, Q - 1):
-                grad[i] += 1.0 / (1 + np.exp(thresholds[q] - preds[i]))
-                hess[i] += np.exp(thresholds[q] - preds[i]) / (
-                    (1 + np.exp(thresholds[q] - preds[i])) ** 2
-                )
-            grad[i] *= class_weights[y_i]
-            hess[i] *= class_weights[y_i]
-
+        diff = preds[:, None] - thresholds[None, :]
+        # q < y_i: f(x_i) should exceed theta_q; otherwise it should not.
+        below = q_index < y[:, None]
+        sig = expit(np.where(below, -diff, diff))
+        weights = class_weights[y]
+        grad = weights * np.where(below, -sig, sig).sum(axis=1)
+        hess = weights * (sig * (1.0 - sig)).sum(axis=1)
         return grad, hess
 
     return logat_obj
